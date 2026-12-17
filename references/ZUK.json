@@ -38,7 +38,9 @@
   "volume_range_mm3": [
    18.2,
    797.8
-  ]
+  ],
+  "loo_median_um": 24.3,
+  "loo_p90_um": 43.8
  },
  "validation": {
   "method": "20% locked test set; model chosen by leave-one-out on the other 80%; wear by leave-one-out",
@@ -59,5 +61,6 @@
    1.205
   ],
   "summary": "median 23 um (LOO), test 19-42 um"
- }
+ },
+ "version": "v1"
 }

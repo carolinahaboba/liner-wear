@@ -7,7 +7,7 @@ name = "liner-wear"
 version = "0.1.0"
 description = "Wear of UKA tibial liners from RedLux scans, measured against a population reference surface"
 requires-python = ">=3.10"
-dependencies = ["numpy", "scipy", "matplotlib", "pyvista", "vtk"]
+dependencies = ["numpy", "scipy", "matplotlib", "pyvista", "vtk", "flask", "plotly"]
 
 [project.optional-dependencies]
 test = ["pytest"]
@@ -16,4 +16,11 @@ test = ["pytest"]
 liner-wear = "liner_wear.cli:main"
 
 [tool.setuptools]
-packages = ["liner_wear"]
+packages = ["liner_wear", "liner_wear.web"]
+
+[tool.setuptools.package-data]
+"liner_wear.web" = ["static/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

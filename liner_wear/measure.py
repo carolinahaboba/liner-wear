@@ -20,17 +20,27 @@ from . import core, redx
 OUTLINE_MAX_MM = 0.9  # outline fit worse than this: cropped / damaged / wrong design
 
 
-def measure(path, ref, side=None):
+def outline_fit(g, ref, side=None):
+    """Best outline fit (mm) of a gridded scan to a reference's outline, for design detection."""
     ref.apply_settings()
-    scan = redx.read_redx(path)
-    g = core.grid_scan(path, scan)
+    s0 = ref.s_ref / core.centroid_scale(g)[1]
+    mirs = (1.0, -1.0) if side is None else ((1.0,) if side.upper() == "R" else (-1.0,))
+    return min(core.register_outline(g, ref.outline, s0, m)[0] for m in mirs)
+
+
+def measure(path, ref, side=None, scan=None, name=None, frame=None, cut_polys=None):
+    ref.apply_settings()
+    scan = redx.read_redx(path) if scan is None else scan
+    g = core.grid_scan(path, scan, frame)
+    if name:
+        g["name"] = name
     name = g["name"]
     side = (side or g["side"] or "").upper() or None
     flags = []
 
     # 2. outline
     s0 = ref.s_ref / core.centroid_scale(g)[1]
-    opts = {m: core.register_outline(g, ref.outline, s0, m) for m in (1.0, -1.0)}
+    opts = {m: core.register_outline(g, ref.outline, s0, m, cut_polys) for m in (1.0, -1.0)}
     if side is None:
         mir = min(opts, key=lambda m: opts[m][0])
         flags.append(f"side unknown: outline fits better as {'R' if mir > 0 else 'L'} "
@@ -91,6 +101,8 @@ def measure(path, ref, side=None):
         _grid=dict(q=d["q"], depth=-r, edge=~keep, unworn=w), _outline=ref.outline,
         _mesh=dict(points=scan["points"], faces=scan["faces"], depth=depth_v),
         _refsurf=dict(points=ref_pts, shape=gx.shape, inside=g["mask"].ravel()),
+        _scan=scan, _gridscan=g, _frame=g["frame"], _heights=dict(height_mm=X[:, 2], ref_height_mm=h_ref_v),
+        _pose=pose,
     )
 
 
@@ -108,11 +120,7 @@ def save(res, out_dir):
     """Write <out>/<name>/{summary.json, wear_map.png, wear.vtp, reference.vtp}; append <out>/wear_results.csv."""
     out_dir = Path(out_dir)
     od = out_dir / res["name"]
-    od.mkdir(parents=True, exist_ok=True)
-    s = summary(res)
-    (od / "summary.json").write_text(json.dumps(s, indent=1))
-    _figure(res, od / "wear_map.png")
-    _vtk(res, od)
+    s = write_outputs(res, od)
     csvp = out_dir / "wear_results.csv"
     new = not csvp.exists()
     with open(csvp, "a", newline="") as fh:
@@ -121,6 +129,24 @@ def save(res, out_dir):
             w.writeheader()
         w.writerow(s)
     return od
+
+
+def write_outputs(res, od, extra=None):
+    """summary.json, wear_map.png, wear.vtp, reference.vtp, images.npz in folder od."""
+    from . import images
+    od = Path(od)
+    od.mkdir(parents=True, exist_ok=True)
+    s = summary(res)
+    s.update(extra or {})
+    (od / "summary.json").write_text(json.dumps(s, indent=1))
+    _figure(res, od / "wear_map.png")
+    _vtk(res, od)
+    im = images.rasterize(res["_scan"], res["_frame"], res["_mesh"]["depth"], extra=res.get("_heights"))
+    im["design_mask"] = images.design_mask(im, res["_pose"], res["_outline"])
+    c, ex, ey, n = res["_frame"]
+    im.update(frame_c=c, frame_ex=ex, frame_ey=ey, frame_n=n)
+    images.save(od / "images.npz", im)
+    return s
 
 
 def _figure(res, path):

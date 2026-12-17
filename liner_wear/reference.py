@@ -21,6 +21,7 @@ class Reference:
     def __init__(self, d):
         self.d = d
         self.design = d["design"]
+        self.version = d.get("version", "v1")
         self.order, self.model = d["order"], d["model"]
         self.template = core.Template(self.order, self.model, np.array(d["coef"]))
         o = d["outline"]
@@ -47,10 +48,10 @@ class Reference:
         return X, Y, H - np.nanmax(H)
 
 
-def save(path, design, template, outline, s_ref, cohort, validation=None, notes=""):
+def to_dict(design, template, outline, s_ref, cohort, validation=None, notes="", version="v1"):
     mask = np.asarray(outline.mask, bool)
-    d = dict(
-        format=FORMAT, design=design, created=datetime.date.today().isoformat(), notes=notes,
+    return dict(
+        format=FORMAT, design=design, version=version, created=datetime.date.today().isoformat(), notes=notes,
         order=template.order, model=template.model, coef=[float(c) for c in template.coef],
         outline=dict(half=float(outline.half), cell=float(outline.cell), shape=list(mask.shape),
                      mask=base64.b64encode(np.packbits(mask.ravel())).decode()),
@@ -59,6 +60,10 @@ def save(path, design, template, outline, s_ref, cohort, validation=None, notes=
                       sig_max_mm=core.SIG_MAX, k_below=core.K_BELOW, k_above=core.K_ABOVE),
         cohort=cohort, validation=validation or {},
     )
+
+
+def save(path, design, template, outline, s_ref, cohort, validation=None, notes="", version="v1"):
+    d = to_dict(design, template, outline, s_ref, cohort, validation, notes, version)
     Path(path).write_text(json.dumps(d, indent=1))
     return Reference(d)
 

@@ -48,11 +48,11 @@ def scan_frame(P, faces, good):
     return c, ex, ey, n
 
 
-def grid_scan(path, scan=None):
+def grid_scan(path, scan=None, frame=None):
     s = rv.read_redx(path) if scan is None else scan
     P, F = s["points"], s["faces"]
     good = rv.good_vertex_mask(s)
-    c, ex, ey, n = scan_frame(P, F, good)
+    c, ex, ey, n = scan_frame(P, F, good) if frame is None else frame
     X = (P - c) @ np.c_[ex, ey, n]
     x, y, h = X[good].T
     x0, y0 = x.min(), y.min()
@@ -138,9 +138,28 @@ def centroid_scale(g):
     return p.mean(0), np.sqrt(len(p) * CELL * CELL)
 
 
-def register_outline(g, ref, s0, mir):
-    """Fit pose of scan outline to ref outline; try both end-for-end options."""
+def near_polygons(pts, polys, tol=1.0):
+    """Points within tol (mm) of any polygon edge."""
+    near = np.zeros(len(pts), bool)
+    for P in polys:
+        P = np.asarray(P, float)
+        A, B = P, np.roll(P, -1, axis=0)
+        d = B - A
+        L2 = np.maximum((d ** 2).sum(1), 1e-12)
+        t = np.clip(((pts[:, None, :] - A[None]) * d[None]).sum(2) / L2[None], 0, 1)
+        proj = A[None] + t[..., None] * d[None]
+        near |= (np.sqrt(((pts[:, None, :] - proj) ** 2).sum(2)) < tol).any(1)
+    return near
+
+
+def register_outline(g, ref, s0, mir, ignore_polys=None):
+    """Fit pose of scan outline to ref outline; try both end-for-end options.
+    Boundary points on cut lines (ignore_polys, scan frame) are not used."""
     b = boundary_points(g["mask"], g["gx"], g["gy"])
+    if ignore_polys:
+        keep = ~near_polygons(b, ignore_polys)
+        if keep.sum() > 50:
+            b = b[keep]
     c, sq = centroid_scale(g)
     best = None
     for th0 in (0.0, np.pi):

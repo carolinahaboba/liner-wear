@@ -4,6 +4,8 @@
   liner-wear show RESULT_DIR                     3D view of a measured liner
   liner-wear reference [ZUK Sigma]               3D view of reference surfaces
   liner-wear build FOLDER --design ZUK            rebuild a reference from a cohort folder
+  liner-wear app                                 lab web app in the browser
+  liner-wear import-cohort FOLDER --design ZUK    register scans as reference cohort liners (app database)
 """
 import argparse
 import glob
@@ -48,6 +50,22 @@ def _build(a):
     build.build(a.folder, a.design, order=a.order, model=a.model, exclude=a.exclude, out=a.out, loo=not a.no_loo)
 
 
+def _app(a):
+    from .web import app
+    app.run(port=a.port, open_browser=not a.no_browser)
+
+
+def _import(a):
+    from . import service, store
+    excl = dict(x.split("=", 1) if "=" in x else (x, "excluded by hand") for x in a.exclude)
+    n = service.import_folder(a.implant, a.design, a.folder, excl)
+    print(f"{n} liners registered in {store.design_dir(a.implant, a.design)}")
+    if not a.no_baseline:
+        print("leave-one-out baseline of the current reference (a few minutes)...")
+        rec = service.rebuild(a.implant, a.design, mode="never")
+        print(f"baseline: leave-one-out median {rec['loo_median_um']} um over {rec['n_used']} liners")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="liner-wear", description="UKA liner wear against a population reference surface")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -71,6 +89,14 @@ def main(argv=None):
     b.add_argument("--out", default=None, help="output .json (default references/<design>.json)")
     b.add_argument("--no-loo", action="store_true", help="skip the leave-one-out error estimate (fast)")
     b.set_defaults(func=_build)
+    w = sub.add_parser("app", help="start the lab web app")
+    w.add_argument("--port", type=int, default=8050); w.add_argument("--no-browser", action="store_true")
+    w.set_defaults(func=_app)
+    im = sub.add_parser("import-cohort", help="register a folder of scans as reference cohort liners")
+    im.add_argument("folder"); im.add_argument("--design", required=True); im.add_argument("--implant", default="poly-uka")
+    im.add_argument("--exclude", nargs="*", default=[], help='name prefixes to register as excluded, optionally "PREFIX=reason"')
+    im.add_argument("--no-baseline", action="store_true", help="skip the leave-one-out baseline")
+    im.set_defaults(func=_import)
     a = p.parse_args(argv)
     a.func(a)
 
