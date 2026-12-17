@@ -436,7 +436,9 @@ async function setupImageControls(base, implant, design) {
     const gd = $("#" + id);
     let down = null;
     gd.addEventListener("pointerdown", (ev) => { if (cutting) down = [ev.clientX, ev.clientY]; }, true);
-    gd.addEventListener("pointerup", (ev) => {
+    // plotly covers the page while the button is down, so the release (pointerup) never reaches the plot;
+    // the click event does, on the plot's drag layer
+    gd.addEventListener("click", (ev) => {
       if (!cutting || !down || ev.button !== 0) return;
       const moved = Math.hypot(ev.clientX - down[0], ev.clientY - down[1]); down = null;
       if (moved < 5) onPlotClick(gd, ev);
