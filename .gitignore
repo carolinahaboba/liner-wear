@@ -1,0 +1,14 @@
+# patient data and outputs: never commit
+*.redx
+*.red
+*.stl
+*.ply
+results/
+validation_*/
+data/
+
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.DS_Store

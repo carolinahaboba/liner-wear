@@ -1,0 +1,115 @@
+# liner-wear
+
+Wear of unicompartmental knee (UKA) tibial liners, measured from RedLux `.redx`
+surface scans against a **population reference surface**: an estimate of the
+never-used articular surface of each design, built from many retrieved liners.
+
+Retrieved liners rarely have enough unworn surface around the wear scar for a
+per-liner fit. In that case a polynomial fitted to the remaining unworn patches
+can only extrapolate across the scar. Here the shape of the surface comes from
+the whole cohort instead. Each new liner contributes only how the reference
+sits on it: a depth factor from its outer 5 mm band, plus tilt and offset.
+
+## Install
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e .
+```
+
+## Measure a new liner
+
+```bash
+.venv/bin/liner-wear measure CASE-001-L-ZUK-front.redx --design ZUK --show
+.venv/bin/liner-wear measure "path/to/new scans/" --design Sigma          # a whole folder
+```
+
+- **Side.** The side (L/R) is read from the file name, as in `-L-` or `258R-`; give
+  `--side L` to override it. Left liners are mirrored onto the right-side
+  reference.
+- **Output.** Results go to `results/<scan name>/`:
+  - `summary.json`
+  - `wear_map.png`
+  - `wear.vtp`: the scan with depth per vertex
+  - `reference.vtp`: the reference placed on the liner
+
+  One row per liner is also appended to `results/wear_results.csv`.
+- **View.** `liner-wear show results/<scan name>` reopens the 3D view. Press `t` to
+  show or hide the reference.
+
+**What is reported**
+
+| column | meaning |
+|---|---|
+| `volume_mm3` | material missing below the reference (wear + creep), summed over cells deeper than `threshold_um`; a 1 mm band along the scan edge is not counted |
+| `max_depth_um`, `worn_area_mm2` | deepest point; area of the counted cells |
+| `ref_error_um` | how closely the reference matches the liner's unworn surface (robust, upper-envelope); `threshold_um` = 3 x this |
+| `depth_factor` | dish depth of this liner relative to the reference (from the outer band) |
+| `unworn_fraction` | share of the surface matched as unworn |
+| `outline_fit_mm` | how well the scan outline matches the design outline |
+| `flags` | warnings: see below |
+
+**Flags.** Check these before using a number:
+- **outline fit > 0.9 mm:** the scan is cropped or damaged, or the liner is not this design.
+- **side label disagrees with the outline:** check the L/R in the file name.
+- **reference error at its cap (75 µm):** the reference does not fit this liner well.
+- **depth factor outside the cohort range:** an unusual dish depth, which may mean another size or design.
+
+## Reference surfaces
+
+```bash
+.venv/bin/liner-wear reference            # 3D window with all designs
+```
+
+Each `references/<design>.json` file holds only population-level numbers:
+- polynomial coefficients
+- the mean outline, as a bit mask
+- fit settings
+- validation statistics
+
+It contains no scan data and no liner identifiers.
+
+| design | model | liners | leave-one-out error (median) | locked test error |
+|---|---|---|---|---|
+| ZUK | order 2, 'similar' | 25 | 23 µm | 19–42 µm (5 liners) |
+| Sigma | order 3, 'fixed' | 14 | 31 µm | 20–65 µm (3 liners) |
+
+**Validation design:**
+- 20% of the liners were locked away as a test set.
+- The polynomial order and size model were chosen by leave-one-out on the other 80%.
+- The chosen model was applied once to the test set.
+- A 150 µm scar of known volume was added to every liner and measured back. The median recovery was 100% (ZUK) and 104% (Sigma).
+
+## Adding liners to a reference
+
+Put the new scans in the design's cohort folder and run:
+
+```bash
+.venv/bin/python scripts/validate_cohort.py "path/to/ZUK front" --design ZUK --exclude CASE-017 CASE-020
+```
+
+- **Runtime:** about 30–60 minutes.
+- **Automatic exclusions:** scans with no side in the name, or an outline fit above 0.9 mm, are left out. Any names given with `--exclude` are left out too.
+- **What it does:** it repeats the whole validation, writes figures and `wear_volumes.csv` to `validation_<design>/`, and replaces `references/<design>.json`.
+- **Quicker option:** `liner-wear build FOLDER --design ZUK` rebuilds with the current model settings and only a leave-one-out check.
+
+## Method notes
+
+- **Scan frame.** Heights run along the scan's outward normal, towards the scanner. They are put on a 0.25 mm grid. RedLux's default intensity filter (1–4095) is applied.
+- **Robust fit.** Wear and creep only remove material, so the unworn surface is the *upper envelope*. Points more than 2.5σ below the model are rejected as worn. σ is estimated from the points above the model and capped at 75 µm.
+- **Sign.** depth = reference − scan. Positive means material is missing.
+
+## Tests
+
+```bash
+.venv/bin/pip install -e ".[test]" && .venv/bin/pytest
+```
+
+The tests use synthetic liners generated from the reference surfaces, with a
+known scar on left and right liners. No patient data is needed, so they run in
+GitHub Actions on every push.
+
+## Data
+
+Never commit scans. `.gitignore` blocks `*.redx`, `*.red`, `results/` and
+`validation_*/`.
