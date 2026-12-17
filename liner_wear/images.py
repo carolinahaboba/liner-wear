@@ -129,7 +129,7 @@ def oriented(img, rot=0, fh=False, fv=False):
 
 
 def figure_png(im, path_or_buf, mode="side", rot=0, fh=False, fv=False, irange="auto", wlim=None, op=0.55, title="",
-               outline=False):
+               outline=False, pit_labels=None):
     """The result images as shown on the page, with colour bars and a 5 mm scale bar."""
     import matplotlib
     matplotlib.use("Agg")
@@ -180,6 +180,17 @@ def figure_png(im, path_or_buf, mode="side", rot=0, fh=False, fv=False, irange="
         yy, xx = np.mgrid[0:M.shape[0], 0:M.shape[1]]
         for ax in axs:
             ax.contour((xx + 0.5) * px, (yy + 0.5) * px, M, levels=[0.5], colors="k", linewidths=0.8)
+    if pit_labels is not None and (pit_labels > 0).any():
+        P = oriented((pit_labels > 0).astype(float), rot, fh, fv)
+        yy, xx = np.mgrid[0:P.shape[0], 0:P.shape[1]]
+        wear_ax = axs[1] if mode == "side" else axs[0]
+        if mode != "contours":
+            wear_ax.imshow(np.ma.masked_where(P < 0.5, P), origin="lower", extent=ext, interpolation="nearest",
+                           cmap=matplotlib.colors.ListedColormap(["#8a00e6"]), alpha=0.9)
+        for ax in axs:
+            ax.contour((xx + 0.5) * px, (yy + 0.5) * px, P, levels=[0.5], colors="#8a00e6", linewidths=1.0)
+        axs[0].plot([], [], color="#8a00e6", lw=4, label=f"third-body pits ({int(pit_labels.max())})")
+        axs[0].legend(loc="upper right", fontsize=8, frameon=False)
     for ax in axs:
         ax.set_aspect("equal"); ax.axis("off")
     if title:

@@ -100,6 +100,40 @@ python3 -m venv .venv
 - **reference error at its cap (75 µm):** the reference does not fit this liner well.
 - **depth factor outside the cohort range:** an unusual dish depth, which may mean another size or design.
 
+## Borders and cutting
+
+- **Borders: fit to outline** cuts the view to the design's mean outline (placed on this liner) and fills
+  scan gaps inside it by interpolation. It is display only; a second "outline" volume is shown for comparison.
+- **✂ Cut regions**: click point by point around a region (click the first point or press Enter to close).
+  Choose to remove what is *inside* the shapes or everything *outside* them (keep only the inside). The liner
+  is measured again without those points; the full scan is kept and "Remove all cuts" undoes it. When keeping
+  only the inside, keep the unworn rim inside the shape: the reference is fitted to it.
+
+## Two-body vs third-body wear (pits)
+
+Each result page splits the volume into the broad two-body wear scar and third-body pits: small,
+round, localized craters left by embedded particles. Pits are shown in purple (2D, 3D and the saved PNG).
+
+How pits are found (`liner_wear/pits.py`):
+
+1. A paraboloid "rolling ball" (1.6 mm radius) is run under the depth map. It follows the broad, gently
+   curved wear scar but cannot enter narrow, sharp craters, so it traces the two-body surface.
+2. Candidates are spots more than *min pit depth* (default 30 µm, or 4× the scan noise if higher) below
+   that surface. A candidate counts as a pit if it is compact (aspect ratio ≤ 2.5, solidity ≥ 0.6), between
+   0.05 mm² and the *max diameter* (3 mm) in size, and away from the scan edge. Long scratches are rejected.
+3. Each pit, widened by 0.25 mm to include its rim, is measured against the surface interpolated from the
+   scar around it. Third-body = sum of the pits; two-body = total − third-body.
+
+On synthetic maps with known pits the total pit volume is recovered within about 5%. Shallow pits (below the
+depth threshold) are missed, so check the purple regions against the intensity image. On the page you can:
+
+- change *min pit depth*, *max diameter* and *min area*;
+- **Click to remove** a false pit, or remove it from the table;
+- **Draw to add** a pit point by point (its volume is measured the same way);
+- restore removed pits, or reset to automatic detection.
+
+These settings and edits are saved with the result.
+
 ## Reference surfaces
 
 ```bash

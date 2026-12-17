@@ -31,7 +31,8 @@ def detect_design(implant, path, g, side=None):
 
 def apply_cuts(scan, cuts):
     """Mark scan points inside cut polygons as bad (excluded everywhere). Each cut is
-    {c, ex, ey, poly: [[x, y], ...]}: the polygon in the frame it was drawn in."""
+    {c, ex, ey, poly: [[x, y], ...]}: the polygon in the frame it was drawn in; or
+    {c, ex, ey, polys: [...], invert: true}: everything OUTSIDE those polygons is removed."""
     from matplotlib.path import Path as MPath
     if not cuts:
         return scan, 0
@@ -40,7 +41,13 @@ def apply_cuts(scan, cuts):
     for cut in cuts:
         c, ex, ey = (np.asarray(cut[k]) for k in ("c", "ex", "ey"))
         xy = (P - c) @ np.c_[ex, ey]
-        bad |= MPath(np.asarray(cut["poly"])).contains_points(xy)
+        if cut.get("invert"):
+            inside = np.zeros(len(P), bool)
+            for poly in cut["polys"]:
+                inside |= MPath(np.asarray(poly)).contains_points(xy)
+            bad |= ~inside
+        else:
+            bad |= MPath(np.asarray(cut["poly"])).contains_points(xy)
     props = dict(scan["props"])
     inten = props.get("Sensor Intensity")
     inten = np.full(len(P), 1000.0) if inten is None else inten.copy()
@@ -73,9 +80,10 @@ def measure_upload(implant, path, design="auto", side=None, original_name=None, 
         c0, ex0, ey0, _ = frame
         cut_polys = []
         for cut in cuts:
-            P = np.asarray(cut["poly"], float)
-            W = np.asarray(cut["c"]) + P[:, :1] * np.asarray(cut["ex"]) + P[:, 1:] * np.asarray(cut["ey"])
-            cut_polys.append(np.c_[(W - c0) @ ex0, (W - c0) @ ey0])
+            for poly in (cut["polys"] if cut.get("invert") else [cut["poly"]]):
+                P = np.asarray(poly, float)
+                W = np.asarray(cut["c"]) + P[:, :1] * np.asarray(cut["ex"]) + P[:, 1:] * np.asarray(cut["ey"])
+                cut_polys.append(np.c_[(W - c0) @ ex0, (W - c0) @ ey0])
     res = measure.measure(path, ref, side, scan=scan, frame=frame, cut_polys=cut_polys)
     if note:
         res["flags"].insert(0, note)

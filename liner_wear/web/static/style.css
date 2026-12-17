@@ -75,3 +75,6 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .spacer { flex: 1; }
 details summary { cursor: pointer; color: var(--accent); margin: 6px 0; }
 @media (max-width: 900px) { .grid.two, .plots { grid-template-columns: 1fr; } }
+.ok-text { color: #1a7f37; }
+.bad-text { color: #b42318; }
+button.small { padding: 2px 8px; font-size: 12px; }

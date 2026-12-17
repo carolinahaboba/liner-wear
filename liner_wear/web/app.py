@@ -3,6 +3,7 @@
 Runs only on this computer (bound to 127.0.0.1): the data are patient scans."""
 import csv
 import io
+import json
 import os
 import subprocess
 import sys
@@ -211,9 +212,16 @@ def result_images_png(implant, design, rid):
     images.figure_png(im, buf, mode=a.get("mode", "side"), rot=int(a.get("rot", 0)), fh=a.get("fh") == "1",
                       fv=a.get("fv") == "1", irange=a.get("irange", "auto"), wlim=float(a.get("wlim", 0)) or None,
                       op=float(a.get("op", 0.55)), outline=a.get("clean") == "1",
+                      pit_labels=_pit_labels(implant, design, rid) if a.get("pits") == "1" else None,
                       title=f"{s['name']}  ·  {s['volume_mm3']:.1f} mm³, max depth {s['max_depth_um']:.0f} µm  ·  {design} reference {s['ref_version']}")
     buf.seek(0)
     return send_file(buf, mimetype="image/png", as_attachment=True, download_name=f"{s['name']}_{a.get('mode', 'side')}.png")
+
+
+def _pit_labels(implant, design, rid):
+    from .. import pits
+    rdir = store.result_dir(implant, design, rid)
+    return pits.for_result(rdir, json.loads((rdir / "summary.json").read_text()))["labels"]
 
 
 @app.get("/api/results/<implant>/<design>/<rid>/images3d")
@@ -230,7 +238,7 @@ def result_images3d(implant, design, rid):
 
     h = im["height_mm"]
     base = np.nanpercentile(h, 99)
-    return jsonify(px=im["px"] * k, height=enc(h - base, 4), ref=enc(im["ref_height_mm"] - base, 4),
+    return jsonify(px=im["px"] * k, stride=k, height=enc(h - base, 4), ref=enc(im["ref_height_mm"] - base, 4),
                    intensity=enc(im["intensity"], 0), depth_um=enc(im["depth_um"], 0))
 
 
@@ -267,19 +275,88 @@ def result_remeasure(implant, design, rid):
     return _ok(job=j.as_dict())
 
 
+@app.get("/api/results/<implant>/<design>/<rid>/pits")
+def result_pits(implant, design, rid):
+    _check(implant, design)
+    return jsonify(_pits_payload(implant, design, rid))
+
+
+def _pits_payload(implant, design, rid):
+    from .. import pits
+    rdir = store.result_dir(implant, design, rid)
+    s = json.loads((rdir / "summary.json").read_text())
+    r = pits.for_result(rdir, s)
+    ed = s.get("pits_edits") or {}
+    return dict(summary=r["summary"], pits=r["pits"], labels=r["labels"].tolist(),
+                removed=ed.get("removed", []), defaults=pits.DEFAULTS)
+
+
+@app.post("/api/results/<implant>/<design>/<rid>/pits")
+def result_pits_edit(implant, design, rid):
+    """body: {settings?: {...}, remove?: [x, y], restore_all?: true, add?: polygon, delete_manual?: id, reset?: true}"""
+    _check(implant, design)
+    from .. import pits
+    body = request.get_json(force=True) or {}
+    rdir = store.result_dir(implant, design, rid)
+    s = json.loads((rdir / "summary.json").read_text())
+    ed = dict(s.get("pits_edits") or {})
+    if body.get("reset"):
+        ed = {}
+    if "settings" in body:
+        allowed = {k: float(v) for k, v in body["settings"].items() if k in pits.DEFAULTS}
+        ed["settings"] = dict(ed.get("settings", {}), **allowed)
+    if body.get("remove") or body.get("remove_id"):
+        cur = pits.for_result(rdir, s)
+        if body.get("remove_id"):
+            i = int(body["remove_id"])
+        else:
+            x, y = body["remove"]
+            lab, px = cur["labels"], cur["summary"]["px"]
+            r0, c0 = int(y / px), int(x / px)
+            win = lab[max(r0 - 3, 0): r0 + 4, max(c0 - 3, 0): c0 + 4]   # forgiving: within ~0.25 mm of a pit
+            ids = win[win > 0]
+            i = int(np.bincount(ids).argmax()) if ids.size else 0
+        target = next((p for p in cur["pits"] if p["id"] == i), None)
+        if target and target["source"] == "manual":
+            ed["added"] = [a for a in ed.get("added", []) if a != target["poly"]]
+        elif target:
+            # remember a point that is surely inside the pit (its deepest pixel), not the centroid
+            lab, px = cur["labels"], cur["summary"]["px"]
+            rr, cc = np.nonzero(lab == i)
+            j = len(rr) // 2
+            ed["removed"] = ed.get("removed", []) + [[round((cc[j] + 0.5) * px, 3), round((rr[j] + 0.5) * px, 3)]]
+        else:
+            raise ValueError("no pit at that point")
+    if body.get("restore_all"):
+        ed["removed"] = []
+    if body.get("add"):
+        poly = [[float(a), float(b)] for a, b in body["add"]]
+        if len(poly) < 3:
+            raise ValueError("a pit region needs at least 3 points")
+        ed["added"] = ed.get("added", []) + [poly]
+    s["pits_edits"] = ed
+    (rdir / "summary.json").write_text(json.dumps(s, indent=1))
+    return jsonify(_pits_payload(implant, design, rid))
+
+
 @app.post("/api/results/<implant>/<design>/<rid>/cut")
 def result_cut(implant, design, rid):
     """Polygons drawn on the (un-rotated) images, in mm from the image origin."""
     _check(implant, design)
-    polys = (request.get_json(force=True) or {}).get("polygons") or []
-    polys = [p for p in polys if len(p) >= 3]
+    body = request.get_json(force=True) or {}
+    polys = [p for p in (body.get("polygons") or []) if len(p) >= 3]
+    invert = body.get("mode") == "outside"
     if not polys:
         raise ValueError("draw at least one closed region to cut")
     im = images.load(store.result_dir(implant, design, rid) / "images.npz")
     if "frame_c" not in im:
         raise ValueError("this result was measured before cutting existed: use 'Measure again' first")
-    cuts = [dict(c=im["frame_c"].tolist(), ex=im["frame_ex"].tolist(), ey=im["frame_ey"].tolist(),
-                 poly=[[float(x) + im["x0"], float(y) + im["y0"]] for x, y in p], date=store.now()) for p in polys]
+    frame = dict(c=im["frame_c"].tolist(), ex=im["frame_ex"].tolist(), ey=im["frame_ey"].tolist(), date=store.now())
+    shift = lambda p: [[float(x) + im["x0"], float(y) + im["y0"]] for x, y in p]
+    if invert:   # keep only what is inside the shapes
+        cuts = [dict(frame, polys=[shift(p) for p in polys], invert=True)]
+    else:
+        cuts = [dict(frame, poly=shift(p)) for p in polys]
     j = jobs.submit("measure", rid, service.remeasure, implant, design, rid, add_cuts=cuts)
     return _ok(job=j.as_dict())
 
