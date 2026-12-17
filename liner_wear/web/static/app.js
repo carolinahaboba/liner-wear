@@ -288,6 +288,7 @@ async function resultPage(implant, design, rid) {
         <div class="metric"><div class="v">${fmt(s.ref_error_um, 0)} µm</div><div class="k">reference error on unworn surface</div></div>
         <div class="metric"><div class="v">${fmt(s.depth_factor, 2)}</div><div class="k">dish depth vs reference</div></div>
         <div class="metric"><div class="v">${fmt(100 * s.unworn_fraction, 0)}%</div><div class="k">surface found unworn</div></div>
+        <div class="metric" id="m-pits" style="border-left:4px solid #8a00e6"><div class="v" style="color:#8a00e6">…</div><div class="k">third-body wear (pits)</div></div>
       </div>
       <p class="muted small" style="margin:10px 0 0">
         ${d.outline ? `Over the full ${esc(design)} outline with scan gaps filled (${fmt(d.outline.filled_area_mm2)} mm² interpolated): <b>${fmt(d.outline.volume_mm3)} mm³</b>. The measured value above uses only scanned points.` : ""}
@@ -331,6 +332,7 @@ async function resultPage(implant, design, rid) {
           <button id="cutclear">Clear all</button><button id="cutcancel">Cancel</button><span id="cutmsg" class="small"></span></div>
       </div>
       <div id="pitbar" class="banner info hidden"></div>
+      <div id="pitinfo" class="banner hidden" style="border-left:4px solid #8a00e6;background:#f6efff"></div>
       <div id="plots" class="plots"><div id="p1" class="plot"></div><div id="p2" class="plot"></div></div>
       <p class="muted small" id="plot-help"></p>
     </div>
@@ -545,7 +547,7 @@ async function setupImageControls(base, implant, design) {
       <div id="pit-msg" class="small"></div>
       ${P.length ? `<div style="max-height:320px;overflow:auto;margin-top:8px"><table class="tbl"><thead><tr>
         <th>#</th><th>found</th><th>diameter mm</th><th>depth below scar µm</th><th>volume mm³</th><th>% of total</th><th></th></tr></thead><tbody>
-        ${P.map((p) => `<tr><td><b style="color:${PURPLE}">${p.id}</b></td><td>${p.source === "manual" ? "by hand" : "auto"}</td><td>${fmt(p.diam_mm, 2)}</td>
+        ${P.map((p) => `<tr data-id="${p.id}" style="cursor:pointer"><td><b style="color:${PURPLE}">${p.id}</b></td><td>${p.source === "manual" ? "by hand" : "auto"}</td><td>${fmt(p.diam_mm, 2)}</td>
           <td>${fmt(p.depth_um, 0)}</td><td>${fmt(p.volume_mm3, 3)}</td><td>${pct(p.volume_mm3)}</td>
           <td><button class="small" data-rm="${p.id}">remove</button></td></tr>`).join("")}</tbody></table></div>`
         : '<p class="muted">No pits found with these settings.</p>'}`;
@@ -558,9 +560,44 @@ async function setupImageControls(base, implant, design) {
     });
     if ($("#pit-restore")) $("#pit-restore").onclick = () => pitPost({ restore_all: true }, "Removed pits restored.");
     $("#pit-reset").onclick = () => { if (confirm("Forget all manual pit changes and settings for this liner?")) pitPost({ reset: true }, "Back to automatic detection."); };
-    document.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => pitPost({ remove_id: +b.dataset.rm }, `Pit ${b.dataset.rm} removed.`)));
+    document.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = (ev) => { ev.stopPropagation(); pitPost({ remove_id: +b.dataset.rm }, `Pit ${b.dataset.rm} removed.`); }));
+    document.querySelectorAll("#pitcard tbody tr").forEach((r) => (r.onclick = () => showPitInfo(+r.dataset.id)));
+    const m = $("#m-pits");
+    if (m) m.innerHTML = `<div class="v" style="color:${PURPLE}">${fmt(sm.third_body_mm3, 2)} mm³</div>
+      <div class="k">third-body wear (${sm.n_pits} pits) · ${sm.total_mm3 ? fmt((100 * sm.third_body_mm3) / sm.total_mm3, 1) : "–"}% of total · <a href="#pitcard" onclick="document.getElementById('pitcard').scrollIntoView({behavior:'smooth'});return false">details</a></div>`;
   }
   const pitMask = () => (VIEW.pits && pitData && pitData.pits.length ? pitData.labels : null);
+  const pitById = (id) => pitData && pitData.pits.find((p) => p.id === id);
+  const pitPct = (v) => (pitData && pitData.summary.total_mm3 ? ((100 * v) / pitData.summary.total_mm3).toFixed(2) + "% of total" : "");
+  const pitText = (id) => { const p = pitById(id); return p ? `pit ${id}: ${p.volume_mm3.toFixed(3)} mm³ (${pitPct(p.volume_mm3)})` : `pit ${id}`; };
+  function showPitInfo(id) {
+    const p = pitById(id), box = $("#pitinfo");
+    document.querySelectorAll("#pitcard tbody tr").forEach((r) => r.classList.toggle("sel", r.dataset.id === String(id)));
+    if (!p) { box.classList.add("hidden"); return; }
+    box.innerHTML = `<b style="color:${PURPLE}">Pit ${p.id}</b> (${p.source === "manual" ? "drawn by hand" : "found automatically"}):
+      <b>${p.volume_mm3.toFixed(3)} mm³</b> of wear · ${pitPct(p.volume_mm3)} · ${((100 * p.volume_mm3) / (pitData.summary.third_body_mm3 || 1)).toFixed(1)}% of all pits ·
+      ${p.depth_um.toFixed(0)} µm deep · ${p.diam_mm.toFixed(2)} mm across · ${p.area_mm2.toFixed(2)} mm²
+      <button class="small" id="pitinfo-rm" style="margin-left:10px">remove this pit</button> <button class="small" id="pitinfo-x">close</button>`;
+    box.classList.remove("hidden");
+    $("#pitinfo-x").onclick = () => { box.classList.add("hidden"); showPitInfo(0); };
+    $("#pitinfo-rm").onclick = () => { box.classList.add("hidden"); pitPost({ remove_id: p.id }, `Pit ${p.id} removed.`); };
+    const row = document.querySelector(`#pitcard tbody tr[data-id="${id}"]`);
+    if (row) row.scrollIntoView({ block: "nearest" });
+  }
+  const pitAt = (xo, yo) => {   // original image coords (mm) -> pit id or 0
+    if (!pitData) return 0;
+    const px = pitData.summary.px, L = pitData.labels;
+    const r = Math.round(yo / px - 0.5), c = Math.round(xo / px - 0.5);
+    return (L[r] || [])[c] || 0;
+  };
+  const onPitClick = (gd, ev) => {   // a normal click (not editing) on a pit shows its numbers
+    if (drawing() || !ev.points || !ev.points.length) return;
+    const pt = ev.points[0];
+    let id = 0;
+    if (VIEW.mode === "3d") id = pitAt(pt.x, pt.y);
+    else { const [xo, yo] = untransformPoint(pt.x, pt.y, W, H, im.px); id = pitAt(xo, yo); }
+    if (id) showPitInfo(id);
+  };
 
   $("#showref").checked = VIEW.showref; $("#showref").onchange = (e) => { VIEW.showref = e.target.checked; saveView(); draw(); };
   $("#savepng").onclick = () => {
@@ -583,6 +620,7 @@ async function setupImageControls(base, implant, design) {
       ? "Drag to rotate (look underneath too), scroll to zoom, right-drag to pan; both views turn together. Height is exaggerated as chosen above."
       : drawing() ? "Editing: click on the image; scroll to zoom (panning is off until you press Done / leave cut mode)."
       : "Scroll to zoom, drag to pan, double-click to reset; both images zoom together. Depth = reference − scan: red = material missing, blue = above the reference.";
+    $("#op-grp").classList.toggle("hidden", VIEW.mode !== "overlay");
     if (is3d) return draw3d();
     const I = transform(im.intensity, x, y), D = transform(im.depth_um, x, y);
     const [imin, imax] = VIEW.irange === "auto" ? im.intensity_auto : im.intensity_range;
@@ -603,7 +641,8 @@ async function setupImageControls(base, implant, design) {
     const PL = L ? transform(L.map((row) => row.map((v) => (v > 0 ? v : null))), x, y) : null;
     const PB = L ? transform(L.map((row) => row.map((v) => (v > 0 ? 1 : 0))), x, y) : null;
     const pitFill = () => ({ type: "heatmap", x: PL.X, y: PL.Y, z: PL.Z, colorscale: [[0, PURPLE], [1, PURPLE]], zmin: 0, zmax: 1,
-      showscale: false, opacity: 0.9, hovertemplate: "pit %{z}<extra></extra>" });
+      showscale: false, opacity: 0.9, text: PL.Z.map((row) => row.map((v) => (v ? pitText(v) : ""))),
+      hovertemplate: "%{text}<br><i>click for details</i><extra></extra>" });
     const pitLine = () => ({ type: "contour", x: PB.X, y: PB.Y, z: PB.Z, showscale: false, hoverinfo: "skip",
       contours: { start: 0.5, end: 0.5, size: 1, coloring: "none" }, line: { color: PURPLE, width: 1.6 } });
     const pitLabels = () => {
@@ -624,7 +663,7 @@ async function setupImageControls(base, implant, design) {
     if (VIEW.mode === "side") {
       plots.classList.remove("one"); $("#p2").classList.remove("hidden");
       Plotly.newPlot("p1", withOutline([inten()], false), lay("Sensor intensity"), cfg);
-      Plotly.newPlot("p2", withOutline([wear()], true), lay(L ? "Wear: depth below reference · third-body pits in purple" : "Wear: depth below reference"), cfg);
+      Plotly.newPlot("p2", withOutline([wear()], true), lay(L ? `Wear: depth below reference · pits (purple): ${pitData.summary.third_body_mm3.toFixed(2)} mm³ third-body` : "Wear: depth below reference"), cfg);
       linkZoom("p1", "p2");
     } else {
       plots.classList.add("one"); $("#p2").classList.add("hidden");
@@ -637,6 +676,7 @@ async function setupImageControls(base, implant, design) {
             hovertemplate: "depth %{z:.0f} µm<extra></extra>" };
       Plotly.newPlot("p1", withOutline([inten(), second], VIEW.mode === "overlay"), lay(VIEW.mode === "overlay" ? "Sensor intensity with wear overlay" : "Sensor intensity with depth contours (100 µm steps)"), cfg);
     }
+    ["p1", "p2"].forEach((p) => { const gd = $("#" + p); if (gd.on && gd.layout) gd.on("plotly_click", (ev) => onPitClick(gd, ev)); });
     if (cutting || pitEdit === "add") renderCut();
   }
 
@@ -670,20 +710,24 @@ async function setupImageControls(base, implant, design) {
     let t2;
     if (L3) {
       // pits get a value above the wear range, drawn in purple by an extended colour scale
-      const w = VIEW.wlim, st = im3d.stride || 2, top = 1.5 * w, f = 2 * w / (top + w);
+      // wear values (clipped to ±w) use the lower part of the scale, pits sit at the very top; a clear gap between
+      // the two keeps Plotly's coarse colour sampling from painting clipped (deep) wear purple
+      const w = VIEW.wlim, st = im3d.stride || 2, top = 1.4 * w, f = 2 * w / (top + w);
       const rd = [[0, "rgb(5,10,172)"], [0.35, "rgb(106,137,247)"], [0.5, "rgb(190,190,190)"], [0.6, "rgb(220,170,132)"], [0.7, "rgb(230,145,90)"], [1, "rgb(178,10,28)"]];
-      const cs = rd.map(([v, c]) => [v * f, c]).concat([[f + 1e-4, PURPLE], [1, PURPLE]]);
+      const cs = rd.map(([v, c]) => [v * f, c]).concat([[f + 0.6 * (1 - f), "rgb(178,10,28)"], [f + 0.65 * (1 - f), PURPLE], [1, PURPLE]]);
       const col = im3d.depth_um.map((row, i) => row.map((v, j) => { const l = (L3[i * st] || [])[j * st]; return v === null ? null : l > 0 ? top : Math.max(-w, Math.min(w, v)); }));
-      const txt = im3d.depth_um.map((row, i) => row.map((v, j) => { const l = (L3[i * st] || [])[j * st]; return v === null ? "" : `depth ${v.toFixed(0)} µm` + (l > 0 ? ` · pit ${l}` : ""); }));
+      const txt = im3d.depth_um.map((row, i) => row.map((v, j) => { const l = (L3[i * st] || [])[j * st]; return v === null ? "" : `depth ${v.toFixed(0)} µm` + (l > 0 ? `<br>${pitText(l)}` : ""); }));
       t2 = [surf(col, { colorscale: cs, cmin: -w, cmax: top, text: txt, hovertemplate: "%{text}<extra></extra>",
-        colorbar: { title: { text: "depth µm · purple = pits", side: "right" }, len: 0.7, tickvals: [-w, -w / 2, 0, w / 2, w] } })];
+        colorbar: { title: { text: "depth µm", side: "right" }, len: 0.7, tickvals: [-w, -w / 2, 0, w / 2, w, top],
+          ticktext: [-w, -w / 2, 0, w / 2, `≥ ${w}`, "pits"].map(String) } })];
     } else {
       t2 = [surf(im3d.depth_um, { colorscale: "RdBu", cmin: -VIEW.wlim, cmax: VIEW.wlim, cmid: 0,
         colorbar: { title: { text: "depth µm", side: "right" }, len: 0.7 }, hovertemplate: "depth %{surfacecolor:.0f} µm<extra></extra>" })];
     }
     if (VIEW.showref) { t1.push(refTrace()); t2.push(refTrace()); }
     await Plotly.newPlot("p1", t1, lay("Sensor intensity (3D)"), cfg);
-    await Plotly.newPlot("p2", t2, lay("Wear (3D)"), cfg);
+    await Plotly.newPlot("p2", t2, lay(L3 ? `Wear (3D) · pits: ${pitData.summary.third_body_mm3.toFixed(2)} mm³` : "Wear (3D)"), cfg);
+    ["p1", "p2"].forEach((p) => $("#" + p).on("plotly_click", (ev) => onPitClick($("#" + p), ev)));
     let busy = false;
     const link = (a, b) => $("#" + a).on("plotly_relayout", (ev) => {
       if (busy || !ev["scene.camera"]) return;
