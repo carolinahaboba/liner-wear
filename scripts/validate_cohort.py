@@ -1,22 +1,12 @@
 #!/usr/bin/env python3
-"""Full validation of a design's reference surface on a cohort folder, and
-rebuild of references/<design>.json from it.
+"""Validate a design's reference on a cohort folder and rewrite references/<design>.json.
 
   python scripts/validate_cohort.py FOLDER --design ZUK [--exclude CASE-017 ...] [--out validation_ZUK]
 
-  0. exclusions fixed BEFORE any wear result: side unknown, outline cropped
-     (outline fit > 0.9 mm), names given with --exclude
-  1. split    20% of the liners locked away as a test set (fixed random seed)
-  2. develop  leave-one-out on the other 80% for every template variant
-              (size model x polynomial order 2-5); pick the simplest variant
-              within 5% of the best median error
-  3. test     template from all development liners applied once to the test set
-              (+ a known 150 um scar added to check volume recovery)
-  4. final    wear of every liner against a template built WITHOUT it; range
-              over variants within 25% of the chosen one's error
-Writes <out>/{<design>_validation.png, <design>_wear_maps.png,
-<design>_template.png, wear_volumes.csv} and references/<design>.json.
-Takes ~30-60 min for 25 liners.
+exclusions fixed before any wear result (side unknown, outline fit > 0.9 mm, --exclude);
+20% locked test set (fixed seed); LOO on the rest picks the simplest variant within 5% of the best;
+test set once, + a 150 um injected scar; final wear per liner from a template built without it.
+~30-60 min for 25 liners.
 """
 import argparse, csv, glob, sys
 from pathlib import Path
