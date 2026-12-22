@@ -7,6 +7,7 @@ name = "liner-wear"
 version = "0.1.0"
 description = "Wear of UKA tibial liners from RedLux scans, measured against a population reference surface"
 requires-python = ">=3.10"
+license = {text = "MIT"}
 dependencies = ["numpy", "scipy", "matplotlib", "pyvista", "vtk", "flask", "plotly"]
 
 [project.optional-dependencies]
