@@ -1,23 +1,10 @@
 #!/usr/bin/env python3
-"""Population reference ("never used") surface for UKA liners of one design,
-built from many retrieved liners, and wear measured against it.
+"""Population "never used" reference surface for one UKA design, and wear against it.
 
-Pipeline
-  1. grid      each scan -> scanner-facing frame, 0.25 mm grid of mean heights
-  2. outline   gaps closed, outline aligned to the design's mean outline by
-               rotation + translation + scale (left liners mirrored to right;
-               end-for-end orientation chosen by best overlap). Wear cannot
-               bias this step: it uses the outline only.
-  3. template  one smooth surface T fitted to all liners at once, each liner
-               with its own tilt + offset; worn/deformed areas are rejected
-               iteratively (robust, per-liner 3 x MAD)
-  4. validate  leave-one-out: template rebuilt without liner i predicts liner
-               i's unworn surface -> reference uncertainty in um and mm^3
-  5. wear      depth and volume of every liner against the template
-
-Sign convention: heights h are along the scan's outward normal (towards the
-scanner, i.e. out of the articular surface); depth = model - scan, positive
-where material is missing (wear and creep both count).
+grid (0.25 mm) -> outline alignment (rot + shift + scale, L mirrored; outline only, so wear can't bias it)
+-> one template T for all liners, per-liner tilt/offset, worn areas rejected (3 x MAD)
+-> leave-one-out check -> depth + volume.
+h along the outward normal; depth = model - scan, > 0 where material is missing (wear + creep).
 """
 import re
 from pathlib import Path
