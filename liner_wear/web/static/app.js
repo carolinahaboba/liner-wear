@@ -2,6 +2,8 @@
 //   #/                         implant families
 //   #/i/<implant>[/<design>]   one implant: drop zone, reference, results, cohort
 //   #/r/<implant>/<design>/<id> one measured liner
+//   #/v/<implant>              gallery: every liner, wear over intensity, same frame per design
+//   #/g/<implant>              group comparison (designs side by side: wear and pits)
 //   #/settings
 "use strict";
 const $ = (s, el = document) => el.querySelector(s);
@@ -50,6 +52,8 @@ function route() {
   Plotly.purge && document.querySelectorAll(".js-plotly-plot").forEach((p) => Plotly.purge(p));
   if (parts[0] === "i") return implantPage(parts[1], parts[2]);
   if (parts[0] === "r") return resultPage(parts[1], parts[2], parts[3]);
+  if (parts[0] === "g") return groupsPage(parts[1] || "poly-uka");
+  if (parts[0] === "v") return galleryPage(parts[1] || "poly-uka");
   if (parts[0] === "settings") return settingsPage();
   return homePage();
 }
@@ -72,6 +76,8 @@ async function homePage() {
               <span class="pill">reference ${esc(d.reference.version)}</span>
               <span class="pill grey">${d.n_cohort} liners in reference</span>
               <span class="pill grey">${d.n_results} measured</span></div>`).join("")}
+          <a href="#/v/${enc(im.id)}" onclick="event.stopPropagation()" class="small">All liners: wear maps ›</a> &nbsp;
+          <a href="#/g/${enc(im.id)}" onclick="event.stopPropagation()" class="small">Compare ${im.designs.map((d) => esc(d.name)).join(" vs ")}: wear and pits ›</a>
         </div>`).join("")}
       <div class="card implant-card disabled"><h2>More implants</h2><p class="muted small">New implant families (e.g. TKA inserts, hip liners) can be added as new sections.</p></div>
     </div>
@@ -102,7 +108,9 @@ async function implantPage(implant, design) {
       </div>
       <div id="upload-status"></div>
     </div>
-    <div class="tabs">${im.designs.map((d) => `<button class="${d.name === design ? "on" : ""}" onclick="location.hash='#/i/${enc(implant)}/${enc(d.name)}'">${esc(d.name)}</button>`).join("")}</div>
+    <div class="tabs">${im.designs.map((d) => `<button class="${d.name === design ? "on" : ""}" onclick="location.hash='#/i/${enc(implant)}/${enc(d.name)}'">${esc(d.name)}</button>`).join("")}
+      <span class="spacer"></span><button style="align-self:center" onclick="location.hash='#/v/${enc(implant)}'">All liners: wear maps ›</button>
+      <button style="align-self:center" onclick="location.hash='#/g/${enc(implant)}'">Compare ${im.designs.map((d) => esc(d.name)).join(" vs ")}: wear and pits ›</button></div>
     <div id="design-body"><p class="muted">Loading…</p></div>`;
   setupDrop(implant);
   designBody(implant, design);
@@ -530,10 +538,15 @@ async function setupImageControls(base, implant, design) {
         <div class="metric"><div class="v">${fmt(sm.two_body_mm3)} mm³</div><div class="k">two-body (broad scar) · ${pct(sm.two_body_mm3)}</div></div>
         <div class="metric" style="border-left:4px solid ${PURPLE}"><div class="v" style="color:${PURPLE}">${fmt(sm.third_body_mm3, 2)} mm³</div><div class="k">third-body pits · ${pct(sm.third_body_mm3)}</div></div>
         <div class="metric" style="border-left:4px solid ${PURPLE}"><div class="v" style="color:${PURPLE}">${sm.n_pits}</div><div class="k">pits${P.filter((p) => p.source === "manual").length ? ` (${P.filter((p) => p.source === "manual").length} drawn by hand)` : ""}</div></div>
+        ${sm.n_in_scar != null ? `
+        <div class="metric" style="border-left:4px solid ${PURPLE}"><div class="v" style="color:${PURPLE}">${sm.n_in_scar} <span style="font-size:60%">pits</span></div><div class="k">inside the wear scar · ${fmt(sm.in_scar_mm3, 2)} mm³ · ${pct(sm.in_scar_mm3)}</div></div>
+        <div class="metric" style="border-left:4px solid ${PURPLE}"><div class="v" style="color:${PURPLE}">${sm.n_out_scar} <span style="font-size:60%">pits</span></div><div class="k">outside the wear scar · ${fmt(sm.out_scar_mm3, 2)} mm³ · ${pct(sm.out_scar_mm3)}</div></div>` : ""}
       </div>
       <p class="muted small">A pit is a small, round spot that drops more than <b>${fmt(sm.threshold_um, 0)} µm</b> below the broad wear surface around it
         (traced by a ${fmt(st.ball_radius_mm, 1)} mm rolling ball). Its volume is only what lies below that surrounding surface, so two-body + third-body = total.
-        Long scratches and the scan edge are ignored. Treat this as an estimate and check the purple regions against the intensity image.</p>
+        Long scratches and the scan edge are ignored.
+        ${sm.n_in_scar != null ? `A pit is <b>inside the wear scar</b> when at least half of it lies in the main scar: the largest connected area deeper than this liner's wear threshold (${fmt(sm.scar_threshold_um, 0)} µm), small gaps closed and holes filled (${fmt(sm.scar_area_mm2, 0)} mm²).` : ""}
+        Treat this as an estimate and check the purple regions against the intensity image.</p>
       <div class="toolbar">
         <div class="grp"><span class="muted small">Min pit depth</span><input id="pit-depth" type="number" step="5" min="5" style="width:70px" value="${st.min_depth_um}"> µm</div>
         <div class="grp"><span class="muted small">Max diameter</span><input id="pit-diam" type="number" step="0.5" min="0.5" style="width:70px" value="${st.max_diam_mm}"> mm</div>
@@ -546,9 +559,10 @@ async function setupImageControls(base, implant, design) {
       </div>
       <div id="pit-msg" class="small"></div>
       ${P.length ? `<div style="max-height:320px;overflow:auto;margin-top:8px"><table class="tbl"><thead><tr>
-        <th>#</th><th>found</th><th>diameter mm</th><th>depth below scar µm</th><th>volume mm³</th><th>% of total</th><th></th></tr></thead><tbody>
+        <th>#</th><th>found</th><th>diameter mm</th><th>depth below scar µm</th><th>volume mm³</th><th>% of total</th><th>wear scar</th><th></th></tr></thead><tbody>
         ${P.map((p) => `<tr data-id="${p.id}" style="cursor:pointer"><td><b style="color:${PURPLE}">${p.id}</b></td><td>${p.source === "manual" ? "by hand" : "auto"}</td><td>${fmt(p.diam_mm, 2)}</td>
           <td>${fmt(p.depth_um, 0)}</td><td>${fmt(p.volume_mm3, 3)}</td><td>${pct(p.volume_mm3)}</td>
+          <td>${p.in_scar == null ? "–" : p.in_scar ? "inside" : "outside"}</td>
           <td><button class="small" data-rm="${p.id}">remove</button></td></tr>`).join("")}</tbody></table></div>`
         : '<p class="muted">No pits found with these settings.</p>'}`;
     const setting = (id, key) => ($(id).onchange = (e) => pitPost({ settings: { [key]: +e.target.value } }, "Settings applied."));
@@ -804,4 +818,203 @@ async function settingsPage() {
       $("#saved").textContent = "Saved.";
     } catch (e) { err(e); }
   };
+}
+
+// ------------------------------------------------------------ group comparison (#/g/<implant>)
+const GROUP_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600"];   // one fixed colour per design, in design order
+function stats(v) {
+  v = v.filter((x) => x !== null && x !== undefined && Number.isFinite(+x)).map(Number).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const m = v.length >> 1;
+  return { n: v.length, median: v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2, min: v[0], max: v[v.length - 1], sum: v.reduce((a, b) => a + b, 0) };
+}
+const ymax = (tr) => Math.max(1e-6, ...tr.flatMap((t) => t.y.map(Number)));
+const GROUP_MEASURES = [
+  { key: "n_pits", label: "Pits per liner", unit: "", d: 0, chart: true },
+  { key: "volume_mm3", label: "Total wear", unit: "mm³", d: 1, chart: true },
+  { key: "third_body_mm3", label: "Third-body wear (pits)", unit: "mm³", d: 2, chart: true, purple: true },
+  { key: "two_body_mm3", label: "Two-body wear (rest)", unit: "mm³", d: 1 },
+  { key: "third_body_pct", label: "Pits share of total wear", unit: "%", d: 1, purple: true },
+];
+
+async function groupsPage(implant) {
+  view().innerHTML = `<p class="muted">Loading the measured liners and their pits…</p>`;
+  let G;
+  try { G = await api(`/api/implants/${enc(implant)}/groups`); } catch (e) { view().innerHTML = ""; return err(e); }
+  const key = `gx:${implant}`;
+  const excluded = new Set(JSON.parse(localStorage.getItem(key) || "[]"));
+  let noFlags = localStorage.getItem(`${key}:noflags`) === "1";
+  const col = (i) => GROUP_COLORS[i % GROUP_COLORS.length];
+  const used = (l) => !excluded.has(l.id) && !(noFlags && l.flags);
+  const range = (st, d) => (st ? `${fmt(st.min, d)} – ${fmt(st.max, d)}` : "–");
+
+  view().innerHTML = `
+    <div class="muted small"><a href="#/">Implants</a> › <a href="#/i/${enc(implant)}">${esc(G.name)}</a> ›</div>
+    <h1>${esc(G.name)}: group comparison</h1>
+    <p class="muted">Every measured liner, the newest measurement of each, grouped by design. Pits are the third-body wear found by the pit detector (with any manual edits made on the liner's page). Two-body wear is the total minus the pits.</p>
+    <div class="row" style="margin-bottom:12px">
+      <label><input type="checkbox" id="g-noflags" ${noFlags ? "checked" : ""}> Leave out liners with warnings</label>
+      <span class="muted small">Untick a liner in the tables below to leave it out of the numbers.</span>
+      <span class="spacer"></span><button onclick="location.hash='#/v/${enc(implant)}'">All liners: wear maps ›</button><button id="g-csv">Download CSV</button>
+    </div>
+    <div class="card"><h2 style="margin-top:0">Median (range)</h2><div id="g-summary"></div></div>
+    <div class="card"><div class="grid" id="g-charts" style="grid-template-columns:repeat(3,1fr)"></div>
+      <p class="muted small">Each dot is one liner; the bar is the group median. Hover a dot for the liner, click it to open the liner.</p></div>
+    <div id="g-lists"></div>`;
+
+  function render() {
+    const S = G.groups.map((g) => {
+      const L = g.liners.filter(used);
+      const o = { n: L.length };
+      GROUP_MEASURES.forEach((m) => (o[m.key] = stats(L.map((l) => l[m.key]))));
+      return o;
+    });
+    $("#g-summary").innerHTML = `<table><tr><th></th>${G.groups.map((g, i) => `<th><span class="swatch" style="background:${col(i)}"></span>${esc(g.design)}</th>`).join("")}</tr>
+      <tr><td>Liners</td>${S.map((s) => `<td><b>${s.n}</b></td>`).join("")}</tr>
+      ${GROUP_MEASURES.map((m) => `<tr><td${m.purple ? ` style="color:${"#8a00e6"}"` : ""}>${m.label}${m.unit ? ` (${m.unit})` : ""}</td>
+        ${S.map((s) => `<td><b>${s[m.key] ? fmt(s[m.key].median, m.d) : "–"}</b> <span class="muted">(${range(s[m.key], m.d)})</span></td>`).join("")}</tr>`).join("")}
+      <tr><td>Pits in the group, all liners</td>${S.map((s) => `<td><b>${s.n_pits ? fmt(s.n_pits.sum, 0) : "–"}</b></td>`).join("")}</tr>
+      <tr><td>Liners with at least one pit</td>${G.groups.map((g) => { const L = g.liners.filter(used); return `<td><b>${L.filter((l) => l.n_pits > 0).length}</b> of ${L.length}</td>`; }).join("")}</tr>
+    </table>`;
+
+    $("#g-charts").innerHTML = GROUP_MEASURES.filter((m) => m.chart).map((m) => `<div id="gc-${m.key}" style="height:320px"></div>`).join("");
+    GROUP_MEASURES.filter((m) => m.chart).forEach((m) => {
+      const tr = [];
+      G.groups.forEach((g, i) => {
+        const L = g.liners.filter(used).filter((l) => l[m.key] !== null && l[m.key] !== undefined);
+        tr.push({ type: "scatter", mode: "markers", name: g.design, showlegend: false,
+          x: L.map((_, k) => i + ((k * 0.618) % 1 - 0.5) * 0.36), y: L.map((l) => l[m.key]),
+          customdata: L.map((l) => [g.design, l.id]), text: L.map((l) => l.name),
+          marker: { color: col(i), size: 10, line: { color: "#fff", width: 2 } },
+          hovertemplate: `%{text}<br>${m.label}: %{y:.${m.d}f} ${m.unit}<extra>${esc(g.design)}</extra>` });
+        const st = stats(L.map((l) => l[m.key]));
+        if (st) tr.push({ type: "scatter", mode: "lines", x: [i - 0.3, i + 0.3], y: [st.median, st.median], showlegend: false,
+          line: { color: "#1d2330", width: 2 }, hovertemplate: `median ${fmt(st.median, m.d)} ${m.unit}<extra>${esc(g.design)}</extra>` });
+      });
+      Plotly.newPlot(`gc-${m.key}`, tr, {
+        title: { text: `${m.label}${m.unit ? ` (${m.unit})` : ""}`, font: { size: 14 } }, margin: { l: 50, r: 10, t: 40, b: 30 },
+        xaxis: { tickvals: G.groups.map((_, i) => i), ticktext: G.groups.map((g) => g.design), range: [-0.6, G.groups.length - 0.4], zeroline: false, fixedrange: true },
+        yaxis: { range: [-0.05 * ymax(tr), 1.08 * ymax(tr)], gridcolor: "#eef0f3", zeroline: false, fixedrange: true },
+        plot_bgcolor: "#fff", paper_bgcolor: "#fff", hovermode: "closest" }, { displayModeBar: false, responsive: true });
+      $(`#gc-${m.key}`).on("plotly_click", (e) => {
+        const c = e.points[0].customdata;
+        if (c) location.hash = `#/r/${enc(implant)}/${enc(c[0])}/${enc(c[1])}`;
+      });
+    });
+
+    $("#g-lists").innerHTML = G.groups.map((g, i) => `<div class="card">
+      <h2 style="margin-top:0"><span class="swatch" style="background:${col(i)}"></span>${esc(g.design)} liners <span class="pill grey">${g.liners.filter(used).length} of ${g.liners.length} used</span></h2>
+      ${g.liners.length ? `<table><tr><th>Use</th><th>Liner</th><th class="num">Total wear mm³</th><th class="num">Pits</th><th class="num">Third-body mm³</th>
+        <th class="num">Two-body mm³</th><th class="num">Pits share %</th><th>Check</th></tr>
+      ${g.liners.map((l) => `<tr class="${used(l) ? "" : "muted"}">
+        <td><input type="checkbox" data-id="${esc(l.id)}" ${excluded.has(l.id) ? "" : "checked"}></td>
+        <td><a href="#/r/${enc(implant)}/${enc(g.design)}/${enc(l.id)}"><b>${esc(l.name)}</b></a></td>
+        <td class="num">${fmt(l.volume_mm3)}</td><td class="num">${l.n_pits ?? "–"}</td><td class="num">${fmt(l.third_body_mm3, 2)}</td>
+        <td class="num">${fmt(l.two_body_mm3)}</td><td class="num">${fmt(l.third_body_pct)}</td>
+        <td>${l.flags ? `<span class="pill warn" title="${esc(l.flags)}">check</span>${noFlags ? ' <span class="small muted">left out</span>' : ""}` : '<span class="pill ok">ok</span>'}</td></tr>`).join("")}
+      </table>` : `<p class="muted">No ${esc(g.design)} liner measured yet.</p>`}</div>`).join("");
+    $("#g-lists").querySelectorAll("input[data-id]").forEach((b) => (b.onchange = () => {
+      b.checked ? excluded.delete(b.dataset.id) : excluded.add(b.dataset.id);
+      localStorage.setItem(key, JSON.stringify([...excluded]));
+      render();
+    }));
+  }
+  $("#g-noflags").onchange = (e) => { noFlags = e.target.checked; localStorage.setItem(`${key}:noflags`, noFlags ? "1" : "0"); render(); };
+  $("#g-csv").onclick = () => {
+    const q = (v) => (v === null || v === undefined ? "" : `"${String(v).replace(/"/g, '""')}"`);
+    const lines = [["group", "measure", "n", "median", "min", "max"].join(",")];
+    G.groups.forEach((g) => {
+      const L = g.liners.filter(used);
+      GROUP_MEASURES.forEach((m) => { const s = stats(L.map((l) => l[m.key])); lines.push([q(g.design), q(`${m.label} ${m.unit}`.trim()), s ? s.n : 0, s?.median ?? "", s?.min ?? "", s?.max ?? ""].join(",")); });
+    });
+    lines.push("", ["group", "liner", "used", "total_wear_mm3", "n_pits", "third_body_mm3", "two_body_mm3", "pits_share_pct", "flags"].join(","));
+    G.groups.forEach((g) => g.liners.forEach((l) => lines.push([q(g.design), q(l.name), used(l) ? "yes" : "no", l.volume_mm3 ?? "", l.n_pits ?? "",
+      l.third_body_mm3 ?? "", l.two_body_mm3 ?? "", l.third_body_pct ?? "", q(l.flags)].join(","))));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+    a.download = `${implant}_group_comparison.csv`; a.click();
+  };
+  render();
+}
+
+// ------------------------------------------------------------ gallery (#/v/<implant>): every liner, same frame
+const RDBU_CSS = "#053061,#2166ac,#4393c3,#92c5de,#d1e5f0,#f7f7f7,#fddbc7,#f4a582,#d6604d,#b2182b,#67001f";
+const shortName = (n) => n.replace(/[-_ ]*(ZUK|Sigma)\b.*$/i, "").replace(/\s+Condyle.*$/i, "");
+
+async function galleryPage(implant) {
+  view().innerHTML = `<p class="muted">Loading the measured liners…</p>`;
+  let G;
+  try { G = await api(`/api/implants/${enc(implant)}/groups`); } catch (e) { view().innerHTML = ""; return err(e); }
+  const GV = Object.assign({ wlim: 300, op: 0.55, pits: true, clean: false, size: 230, sort: "name", anat: true },
+    JSON.parse(localStorage.getItem("gallery") || "{}"));
+  const save = () => localStorage.setItem("gallery", JSON.stringify(GV));
+  let stamp = Date.now();
+  const seg = (id, opts, cur) => `<div class="seg" id="${id}">${opts.map(([v, t]) => `<button data-v="${v}" class="${String(v) === String(cur) ? "on" : ""}">${t}</button>`).join("")}</div>`;
+
+  view().innerHTML = `
+    <div class="muted small"><a href="#/">Implants</a> › <a href="#/i/${enc(implant)}">${esc(G.name)}</a> ›</div>
+    <h1>${esc(G.name)}: all liners</h1>
+    <p class="muted">Every measured liner (newest measurement of each): sensor intensity with the wear map over it. All liners of a design are drawn in the same frame,
+      aligned on the design's outline (black line) and scaled to the design's median size, so they can be compared directly; anterior is up, as in the liner photos.
+      Click a liner to open it; ⟲ on a liner turns it 180° if it is upside down compared with its photo.</p>
+    <div class="card" style="position:sticky;top:0;z-index:5">
+      <div class="row" style="flex-wrap:wrap;gap:14px">
+        <span class="muted small">Wear scale</span>${seg("gv-wlim", [[50, "±50"], [100, "±100"], [200, "±200"], [300, "±300"], [500, "±500 µm"]], GV.wlim)}
+        <span class="muted small">Overlay</span><input id="gv-op" type="range" min="0" max="1" step="0.05" value="${GV.op}" style="width:110px">
+        <label><input type="checkbox" id="gv-pits" ${GV.pits ? "checked" : ""}> Pits</label>
+        <label><input type="checkbox" id="gv-clean" ${GV.clean ? "checked" : ""}> Borders: fit to outline</label>
+        <label title="Off: left liners are mirrored so every liner looks like a right one"><input type="checkbox" id="gv-anat" ${GV.anat ? "checked" : ""}> Left liners as left</label>
+        <span class="muted small">Size</span>${seg("gv-size", [[160, "S"], [230, "M"], [330, "L"]], GV.size)}
+        <span class="muted small">Sort by</span><select id="gv-sort">
+          <option value="name">liner</option><option value="volume_mm3">total wear</option><option value="third_body_mm3">pit wear</option><option value="n_pits">number of pits</option></select>
+      </div>
+      <div class="row small" style="margin-top:10px;gap:10px">
+        <span id="gv-lo"></span><span style="display:inline-block;width:220px;height:12px;border-radius:3px;background:linear-gradient(to right,${RDBU_CSS})"></span><span id="gv-hi"></span>
+        <span class="muted">depth below reference: red = material missing</span>
+        <span class="swatch" style="background:#8a00e6;margin-left:12px"></span>third-body pits
+        <span class="swatch" style="background:#e1e3e8;margin-left:12px"></span>inside the outline, not scanned
+      </div>
+    </div>
+    <div id="gv-body"></div>`;
+  $("#gv-sort").value = GV.sort;
+
+  function render() {
+    $("#gv-lo").textContent = `−${GV.wlim}`; $("#gv-hi").textContent = `+${GV.wlim} µm`;
+    const q = `wlim=${GV.wlim}&op=${GV.op}&pits=${GV.pits ? 1 : 0}&clean=${GV.clean ? 1 : 0}&anat=${GV.anat ? 1 : 0}&t=${stamp}`;
+    $("#gv-body").innerHTML = G.groups.map((g, gi) => {
+      const L = [...g.liners].sort((a, b) => GV.sort === "name" ? a.name.localeCompare(b.name) : (b[GV.sort] ?? -1) - (a[GV.sort] ?? -1));
+      return `<div class="card"><div class="row"><h2 style="margin:0"><span class="swatch" style="background:${GROUP_COLORS[gi % GROUP_COLORS.length]}"></span>${esc(g.design)}
+          <span class="pill grey">${L.length} liners</span></h2><span class="spacer"></span>
+          <button class="small" data-design-turn="${esc(g.design)}" title="Turn every ${esc(g.design)} liner 180° (anterior up, as in the photos)">⟲ Turn all ${esc(g.design)} 180°</button></div>
+        ${L.length ? `<div class="gallery" style="grid-template-columns:repeat(auto-fill,minmax(${GV.size}px,1fr))">
+          ${L.map((l) => `<a class="tile" href="#/r/${enc(implant)}/${enc(g.design)}/${enc(l.id)}" title="${esc(l.name)}${l.flags ? "\n⚠ " + esc(l.flags) : ""}">
+            <span class="turn" data-turn="${esc(g.design)}|${esc(l.id)}" title="Turn this liner 180° (if it is upside down compared with its photo)">⟲</span>
+            <img loading="lazy" src="/api/results/${enc(implant)}/${enc(g.design)}/${enc(l.id)}/tile.png?${q}" alt="${esc(l.name)}">
+            <div class="cap"><b>${esc(shortName(l.name))}</b> ${l.side ? `<span class="muted">${esc(l.side)}</span>` : ""}
+              ${l.flags ? '<span class="pill warn">check</span>' : ""}<br>
+              <span>${fmt(l.volume_mm3)} mm³</span>
+              <span style="color:#8a00e6"> · ${l.n_pits ?? "–"} pit${l.n_pits === 1 ? "" : "s"}${l.n_pits ? `, ${fmt(l.third_body_mm3, 2)} mm³` : ""}</span></div></a>`).join("")}
+        </div>` : `<p class="muted">No ${esc(g.design)} liner measured yet.</p>`}</div>`;
+    }).join("");
+  }
+  const segOn = (id, key, num) => $(id).querySelectorAll("button").forEach((b) => (b.onclick = () => {
+    GV[key] = num ? +b.dataset.v : b.dataset.v; $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); save(); render();
+  }));
+  segOn("#gv-wlim", "wlim", true); segOn("#gv-size", "size", true);
+  $("#gv-op").onchange = (e) => { GV.op = +e.target.value; save(); render(); };
+  $("#gv-pits").onchange = (e) => { GV.pits = e.target.checked; save(); render(); };
+  $("#gv-clean").onchange = (e) => { GV.clean = e.target.checked; save(); render(); };
+  $("#gv-sort").onchange = (e) => { GV.sort = e.target.value; save(); render(); };
+  $("#gv-anat").onchange = (e) => { GV.anat = e.target.checked; save(); render(); };
+  $("#gv-body").addEventListener("click", async (e) => {
+    const t = e.target.closest("[data-turn]"), dt = e.target.closest("[data-design-turn]");
+    if (!t && !dt) return;
+    e.preventDefault(); e.stopPropagation();
+    try {
+      if (t) { const [d, id] = t.dataset.turn.split("|"); await post(`/api/results/${enc(implant)}/${enc(d)}/${enc(id)}/orient`, { turn: "rot180" }); }
+      else { if (!confirm(`Turn every ${dt.dataset.designTurn} liner 180°?`)) return; await post(`/api/implants/${enc(implant)}/${enc(dt.dataset.designTurn)}/orient`, { turn: "rot180" }); }
+      stamp = Date.now(); render();
+    } catch (x) { err(x); }
+  });
+  render();
 }

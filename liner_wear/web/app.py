@@ -92,6 +92,42 @@ def design_page(implant, design):
                    builds=bl, rebuild_job=rb[0].as_dict() if rb else None)
 
 
+def _newest(implant, design):
+    """The newest measurement of each liner, by liner name."""
+    newest = {}
+    for s in store.results(implant, design):
+        if s["name"] not in newest or (s.get("date") or "") > (newest[s["name"]].get("date") or ""):
+            newest[s["name"]] = s
+    return newest
+
+
+@app.get("/api/implants/<implant>/groups")
+def groups(implant):
+    """Per-design list of measured liners (newest measurement of each liner) with total and pit wear."""
+    _check(implant)
+    from .. import pits
+    out = []
+    for d in store.IMPLANTS[implant]["designs"]:
+        newest = _newest(implant, d)
+        rows = []
+        for name, s in sorted(newest.items()):
+            row = dict(id=s["id"], name=name, side=s.get("side"), flags=s.get("flags") or "",
+                       in_cohort=bool(s.get("in_cohort")), ref_version=s.get("ref_version"),
+                       volume_mm3=s.get("volume_mm3"), worn_area_mm2=s.get("worn_area_mm2"),
+                       max_depth_um=s.get("max_depth_um"), unworn_fraction=s.get("unworn_fraction"),
+                       n_pits=None, third_body_mm3=None, two_body_mm3=None, third_body_pct=None,
+                       display_orient=s.get("display_orient", ""))
+            try:
+                p = pits.for_result(store.result_dir(implant, d, s["id"]), s)["summary"]
+                row.update(n_pits=p["n_pits"], third_body_mm3=p["third_body_mm3"],
+                           two_body_mm3=p.get("two_body_mm3"), third_body_pct=p.get("third_body_pct"))
+            except (OSError, KeyError, ValueError) as e:
+                row["pit_error"] = str(e)
+            rows.append(row)
+        out.append(dict(design=d, liners=rows))
+    return jsonify(implant=implant, name=store.IMPLANTS[implant]["name"], groups=out)
+
+
 @app.get("/api/implants/<implant>/<design>/reference_surface")
 def reference_surface(implant, design):
     _check(implant, design)
@@ -216,6 +252,59 @@ def result_images_png(implant, design, rid):
                       title=f"{s['name']}  ·  {s['volume_mm3']:.1f} mm³, max depth {s['max_depth_um']:.0f} µm  ·  {design} reference {s['ref_version']}")
     buf.seek(0)
     return send_file(buf, mimetype="image/png", as_attachment=True, download_name=f"{s['name']}_{a.get('mode', 'side')}.png")
+
+
+_TILES = {}
+
+
+@app.get("/api/results/<implant>/<design>/<rid>/tile.png")
+def result_tile(implant, design, rid):
+    """Gallery tile: the liner in its design's frame (right side, median size), wear over intensity."""
+    _check(implant, design)
+    from .. import gallery
+    rdir = store.result_dir(implant, design, rid)
+    s = json.loads((rdir / "summary.json").read_text())
+    a = request.args
+    wlim, op = float(a.get("wlim", 200)), float(a.get("op", 0.55))
+    pits_on, clean, anat = a.get("pits", "1") == "1", a.get("clean") == "1", a.get("anat", "1") == "1"
+    ref = store.reference_for(implant, design)
+    orient = gallery.compose(gallery.design_orient(implant, design), s.get("display_orient", ""))
+    key = (str(rdir), s.get("date"), json.dumps(s.get("pits_edits") or {}, sort_keys=True), ref.version, wlim, op,
+           pits_on, clean, orient, anat)
+    if key not in _TILES:
+        im = images.load(rdir / "images.npz")
+        png = gallery.tile_png(im, ref.outline, s.get("side"), s.get("scale") or 1.0, wlim=wlim, op=op, clean=clean,
+                               pit_labels=_pit_labels(implant, design, rid) if pits_on else None,
+                               orient=orient, anatomical=anat)
+        if len(_TILES) > 400:
+            _TILES.clear()
+        _TILES[key] = png
+    r = send_file(io.BytesIO(_TILES[key]), mimetype="image/png")
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.post("/api/results/<implant>/<design>/<rid>/orient")
+def result_orient(implant, design, rid):
+    """Turn one liner in the gallery: {"turn": "rot180" | "flipud" | "fliplr"} or {"reset": true}."""
+    _check(implant, design)
+    from .. import gallery
+    b = request.get_json(force=True) or {}
+    s = json.loads((store.result_dir(implant, design, rid) / "summary.json").read_text())
+    new = "" if b.get("reset") else gallery.compose(s.get("display_orient", ""), b.get("turn", ""))
+    store.update_result(implant, design, rid, display_orient=new)
+    return _ok(display_orient=new)
+
+
+@app.post("/api/implants/<implant>/<design>/orient")
+def design_orient_set(implant, design):
+    """Turn every liner of a design in the gallery: {"turn": "rot180" | ...}."""
+    _check(implant, design)
+    from .. import gallery
+    b = request.get_json(force=True) or {}
+    new = gallery.compose(gallery.design_orient(implant, design), b.get("turn", ""))
+    gallery.set_design_orient(implant, design, new)
+    return _ok(orient=new)
 
 
 def _pit_labels(implant, design, rid):

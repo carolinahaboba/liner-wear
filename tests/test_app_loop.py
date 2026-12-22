@@ -102,3 +102,41 @@ def test_cut_and_outline(app_env):
     assert jj["status"] == "done" and r["n_cuts"] == 1
     assert r["volume_mm3"] == pytest.approx(res["volume_mm3"], rel=0.05)
     assert r["outline_fit_mm"] < 0.3
+
+
+def test_group_comparison(app_env):
+    tmp_path, cohort, ref = app_env
+    from liner_wear import service, store
+    from liner_wear.web import app as webapp
+    store.save_settings(dict(auto_add_clean=False))
+    for i in (300, 301):
+        p = tmp_path / f"SYN-{i}-R-Sigma-new.redx"
+        synthetic_scan(p, ref, side="R", seed=i)
+        service.measure_upload("poly-uka", p, "Sigma")
+    time.sleep(1.1)   # result folders are named to the second
+    service.measure_upload("poly-uka", p, "Sigma")   # measured twice: only the newest counts
+    c = webapp.app.test_client()
+    g = c.get("/api/implants/poly-uka/groups").get_json()
+    assert [x["design"] for x in g["groups"]] == ["ZUK", "Sigma"]
+    zuk, sig = g["groups"]
+    assert zuk["liners"] == [] and len(sig["liners"]) == 2
+    for l in sig["liners"]:
+        assert l["volume_mm3"] > 0 and l["n_pits"] is not None
+        assert l["two_body_mm3"] == pytest.approx(l["volume_mm3"] - l["third_body_mm3"], abs=0.01)
+    for l in sig["liners"]:   # gallery tiles: every liner of a design in the same frame
+        r = c.get(f"/api/results/poly-uka/Sigma/{l['id']}/tile.png?wlim=100&clean=1")
+        assert r.status_code == 200 and r.data[:8] == b"\x89PNG\r\n\x1a\n"
+    from PIL import Image
+    import io
+    sizes = {Image.open(io.BytesIO(c.get(f"/api/results/poly-uka/Sigma/{l['id']}/tile.png").data)).size for l in sig["liners"]}
+    assert len(sizes) == 1
+    # display orientation: turning a liner twice brings it back; design-wide turn is saved
+    from liner_wear import gallery
+    assert gallery.compose("rot180", "rot180") == "" and gallery.compose("fliplr", "flipud") == "rot180"
+    rid = sig["liners"][0]["id"]
+    assert c.post(f"/api/results/poly-uka/Sigma/{rid}/orient", json={"turn": "rot180"}).get_json()["display_orient"] == "rot180"
+    assert c.post(f"/api/results/poly-uka/Sigma/{rid}/orient", json={"turn": "rot180"}).get_json()["display_orient"] == ""
+    before = gallery.design_orient("poly-uka", "Sigma")
+    c.post("/api/implants/poly-uka/Sigma/orient", json={"turn": "rot180"})
+    assert gallery.design_orient("poly-uka", "Sigma") == gallery.compose(before, "rot180")
+    assert c.get(f"/api/results/poly-uka/Sigma/{rid}/tile.png?anat=0").status_code == 200

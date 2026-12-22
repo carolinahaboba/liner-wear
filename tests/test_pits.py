@@ -46,3 +46,14 @@ def test_manual_remove_and_add():
     r3 = pits.detect(im, removed=[[p["x_mm"], p["y_mm"]]], added=[poly])
     m = [q for q in r3["pits"] if q["source"] == "manual"]
     assert len(m) == 1 and m[0]["volume_mm3"] == pytest.approx(p["volume_mm3"], rel=0.5)
+
+
+def test_pits_inside_and_outside_the_wear_scar():
+    im, _ = synthetic()
+    r = pits.detect(im, total_volume_mm3=1.0, scar_threshold_um=20)
+    s = r["summary"]
+    inside = sorted((p["x_mm"] > 7 and p["x_mm"] < 17 and p["y_mm"] > 11 and p["y_mm"] < 21) for p in r["pits"])
+    assert [p["in_scar"] for p in sorted(r["pits"], key=lambda p: (p["x_mm"] > 7 and p["x_mm"] < 17 and p["y_mm"] > 11 and p["y_mm"] < 21))] == inside
+    assert s["n_in_scar"] == 2 and s["n_out_scar"] == 2
+    assert s["in_scar_mm3"] + s["out_scar_mm3"] == pytest.approx(s["third_body_mm3"], abs=0.002)
+    assert 0 < s["scar_area_mm2"] < np.pi * 8 ** 2

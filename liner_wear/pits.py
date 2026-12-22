@@ -64,8 +64,22 @@ def _poly_mask(shape, x0, y0, px, poly):
     return MPath(np.asarray(poly, float)).contains_points(pts).reshape(H, W)
 
 
-def detect(im, settings=None, removed=(), added=(), total_volume_mm3=None):
-    """Returns dict(labels (int array, 0 = none), pits (list of dicts), summary)."""
+def main_scar(depth_um, threshold_um, px, close_mm=0.5):
+    """The main wear scar: points deeper than the liner's wear threshold, small gaps closed,
+    the largest connected region kept and its holes filled."""
+    worn = np.nan_to_num(depth_um) > threshold_um
+    worn = ndimage.binary_closing(worn, iterations=max(1, int(round(close_mm / px))))
+    lab, n = ndimage.label(worn)
+    if not n:
+        return np.zeros(worn.shape, bool)
+    sizes = ndimage.sum(worn, lab, range(1, n + 1))
+    return ndimage.binary_fill_holes(lab == 1 + int(np.argmax(sizes)))
+
+
+def detect(im, settings=None, removed=(), added=(), total_volume_mm3=None, scar_threshold_um=None):
+    """Returns dict(labels (int array, 0 = none), pits (list of dicts), summary).
+    With scar_threshold_um (the liner's wear threshold), each pit is marked inside or outside the
+    main wear scar: inside when at least half of its area lies in it."""
     s = dict(DEFAULTS, **(settings or {}))
     depth = im["depth_um"].astype(float)
     px = float(im["px"])
@@ -165,6 +179,14 @@ def detect(im, settings=None, removed=(), added=(), total_volume_mm3=None):
     third = float(sum(p["volume_mm3"] for p in pits))
     summ = dict(n_pits=len(pits), px=px, third_body_mm3=round(third, 3), noise_um=round(noise, 1), threshold_um=round(thr, 1),
                 settings=s)
+    if scar_threshold_um is not None:
+        scar = main_scar(depth, scar_threshold_um, px)
+        for p in pits:
+            m = new == p["id"]
+            p["in_scar"] = bool(m.any() and scar[m].mean() >= 0.5)
+        ins = [p for p in pits if p["in_scar"]]; out = [p for p in pits if not p["in_scar"]]
+        summ.update(scar_threshold_um=round(float(scar_threshold_um), 1), n_in_scar=len(ins), n_out_scar=len(out), scar_area_mm2=round(float(scar.sum()) * px * px, 1),
+                    in_scar_mm3=round(sum(p["volume_mm3"] for p in ins), 3), out_scar_mm3=round(sum(p["volume_mm3"] for p in out), 3))
     if total_volume_mm3 is not None:
         summ.update(total_mm3=round(total_volume_mm3, 2), two_body_mm3=round(total_volume_mm3 - third, 2),
                     third_body_pct=round(100 * third / total_volume_mm3, 2) if total_volume_mm3 > 0 else None)
@@ -182,7 +204,8 @@ def for_result(rdir, summary):
     key = (str(rdir), summary.get("date"), json.dumps(ed, sort_keys=True))
     if key not in _CACHE:
         im = images.load(rdir / "images.npz")
-        r = detect(im, ed.get("settings"), ed.get("removed", []), ed.get("added", []), summary.get("volume_mm3"))
+        r = detect(im, ed.get("settings"), ed.get("removed", []), ed.get("added", []), summary.get("volume_mm3"),
+                   summary.get("threshold_um"))
         r.pop("residual")
         if len(_CACHE) > 20:
             _CACHE.clear()

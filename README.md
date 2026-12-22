@@ -123,6 +123,9 @@ How pits are found (`liner_wear/pits.py`):
    0.05 mm² and the *max diameter* (3 mm) in size, and away from the scan edge. Long scratches are rejected.
 3. Each pit, widened by 0.25 mm to include its rim, is measured against the surface interpolated from the
    scar around it. Third-body = sum of the pits; two-body = total − third-body.
+4. Each pit is marked **inside** or **outside the main wear scar**: inside when at least half of it lies in the
+   largest connected area deeper than the liner's wear threshold (small gaps closed, holes filled). The page shows
+   the count, volume and share of total wear for each.
 
 On synthetic maps with known pits the total pit volume is recovered within about 5%. Shallow pits (below the
 depth threshold) are missed, so check the purple regions against the intensity image. On the page you can:
@@ -133,6 +136,31 @@ depth threshold) are missed, so check the purple regions against the intensity i
 - restore removed pits, or reset to automatic detection.
 
 These settings and edits are saved with the result.
+
+## All liners at a glance (gallery)
+
+**All liners: wear maps** (on the implant page and the group comparison) shows every measured liner as a tile:
+sensor intensity with the wear map over it, pits in purple, and the design outline in black. All liners of a design are
+drawn in the same frame: aligned on the design's mean outline with the pose found when measuring, scaled to the design's
+median size, anterior up as in photos of the liners (checked against photos: in the packaged reference frames ZUK liners
+are turned 180°, Sigma liners are not). Left liners are shown as left, or mirrored to right with "Left liners as left" off.
+The outline alone cannot tell anterior from posterior on a nearly symmetric liner, so ⟲ on a tile turns that liner 180°,
+and "Turn all" turns a whole design (saved in the data folder). Wear scale, overlay strength, pits, "Borders: fit to outline",
+tile size and sorting (liner, total wear, pit wear, number of pits) apply to every tile. Click a tile to open that liner.
+
+## Group comparison (designs side by side)
+
+**Compare … : wear and pits** (on the implant page, next to the design tabs) opens one page per implant family
+with its designs side by side. It uses every measured liner, counting only the newest measurement of each:
+
+- a table of median (range) for pits per liner, total wear, third-body (pit) wear, two-body wear and the pits' share of
+  the total, plus the total pit count and how many liners have at least one pit;
+- dot plots (one dot per liner, bar at the median) for pits, total wear and pit wear; click a dot to open that liner;
+- one table of liners per design. Untick a liner to leave it out of the numbers, or leave out all liners with
+  warnings. These choices are remembered in the browser;
+- **Download CSV** saves the summary and the per-liner values.
+
+Pit numbers include any manual pit edits made on a liner's page.
 
 ## Reference surfaces
 

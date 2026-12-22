@@ -145,6 +145,7 @@ def write_outputs(res, od, extra=None):
     im["design_mask"] = images.design_mask(im, res["_pose"], res["_outline"])
     c, ex, ey, n = res["_frame"]
     im.update(frame_c=c, frame_ex=ex, frame_ey=ey, frame_n=n)
+    im["pose"] = np.array(res["_pose"], float)   # scan -> design frame (gallery)
     images.save(od / "images.npz", im)
     return s
 
